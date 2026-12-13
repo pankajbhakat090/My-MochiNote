@@ -1,0 +1,6 @@
+{
+  "name": "MochiNote",
+  "description": "A cozy pastel note-taking journal with drag-and-drop stationery stickers, daily mood tracking, cloud sync across devices, and a private passcode lock.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

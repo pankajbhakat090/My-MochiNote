@@ -1,0 +1,217 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPaperTheme(val) {
+      return val is string && val in ['cloud', 'sakura', 'matcha', 'lavender', 'peach', 'sky', 'butter'];
+    }
+
+    function isValidFolder(val) {
+      return val is string && val in ['daily', 'ideas', 'gratitude', 'lists', 'secret'];
+    }
+
+    function isValidMood(val) {
+      return val is string && val in ['radiant', 'cozy', 'dreamy', 'tender', 'cloudy'];
+    }
+
+    function isValidMoodTag(val) {
+      return val is string && val in ['', 'radiant', 'cozy', 'dreamy', 'tender', 'cloudy'];
+    }
+
+    function isValidStickerItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'stickerId', 'x', 'y', 'scale', 'rotation'])
+        && item.keys().hasOnly(['id', 'stickerId', 'x', 'y', 'scale', 'rotation'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 64
+        && item.stickerId is string && item.stickerId.size() >= 1 && item.stickerId.size() <= 64
+        && item.x is number && item.x >= -10 && item.x <= 110
+        && item.y is number && item.y >= -10 && item.y <= 110
+        && item.scale is number && item.scale >= 0.5 && item.scale <= 2.2
+        && item.rotation is number && item.rotation >= -45 && item.rotation <= 45;
+    }
+
+    function isValidChecklistItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'text', 'done'])
+        && item.keys().hasOnly(['id', 'text', 'done'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 64
+        && item.text is string && item.text.size() <= 200
+        && item.done is bool;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'notebookName', 'defaultPaper',
+          'passcodeEnabled', 'passcodeHash', 'passcodeSalt',
+          'autoLockMinutes', 'lockOnLaunch', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'notebookName', 'defaultPaper',
+          'passcodeEnabled', 'passcodeHash', 'passcodeSalt',
+          'autoLockMinutes', 'lockOnLaunch', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.notebookName is string && data.notebookName.size() >= 1 && data.notebookName.size() <= 60
+        && isValidPaperTheme(data.defaultPaper)
+        && data.passcodeEnabled is bool
+        && data.passcodeHash is string && data.passcodeHash.size() <= 128
+        && data.passcodeSalt is string && data.passcodeSalt.size() <= 64
+        && (!data.passcodeEnabled || (data.passcodeHash.size() == 64 && data.passcodeSalt.size() >= 16))
+        && data.autoLockMinutes is int && data.autoLockMinutes >= 0 && data.autoLockMinutes <= 60
+        && data.lockOnLaunch is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNote(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'content', 'paperTheme', 'folder',
+          'moodTag', 'pinned', 'stickers', 'checklist', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'content', 'paperTheme', 'folder',
+          'moodTag', 'pinned', 'stickers', 'checklist', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.title is string && data.title.size() <= 160
+        && data.content is string && data.content.size() <= 20000
+        && isValidPaperTheme(data.paperTheme)
+        && isValidFolder(data.folder)
+        && isValidMoodTag(data.moodTag)
+        && data.pinned is bool
+        && data.stickers is list && data.stickers.size() <= 20
+        && (data.stickers.size() == 0 || isValidStickerItem(data.stickers[0]))
+        && data.checklist is list && data.checklist.size() <= 40
+        && (data.checklist.size() == 0 || isValidChecklistItem(data.checklist[0]))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMoodEntry(data, userId, moodDate) {
+      return data.keys().hasAll([
+          'ownerId', 'date', 'mood', 'energy', 'factors',
+          'reflection', 'stickerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'date', 'mood', 'energy', 'factors',
+          'reflection', 'stickerId', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && isValidDateKey(data.date) && data.date == moodDate
+        && isValidMood(data.mood)
+        && data.energy is int && data.energy >= 1 && data.energy <= 5
+        && data.factors is list && data.factors.size() <= 8
+        && (data.factors.size() == 0 || (data.factors[0] is string && data.factors[0].size() >= 1 && data.factors[0].size() <= 40))
+        && data.reflection is string && data.reflection.size() <= 600
+        && data.stickerId is string && data.stickerId.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /settings/{settingId} {
+        allow get: if isVerifiedOwner(userId) && settingId == 'preferences';
+        allow list: if false;
+        allow create: if isVerifiedOwner(userId)
+          && settingId == 'preferences'
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && settingId == 'preferences'
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['notebookName', 'defaultPaper', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['passcodeEnabled', 'passcodeHash', 'passcodeSalt', 'autoLockMinutes', 'lockOnLaunch', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['notebookName', 'defaultPaper', 'passcodeEnabled', 'passcodeHash', 'passcodeSalt', 'autoLockMinutes', 'lockOnLaunch', 'updatedAt'])
+          );
+        allow delete: if isVerifiedOwner(userId) && settingId == 'preferences';
+      }
+
+      match /notes/{noteId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(noteId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(noteId)
+          && isValidNote(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(noteId)
+          && existing().ownerId == request.auth.uid
+          && isValidNote(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['stickers', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'paperTheme', 'folder', 'moodTag', 'pinned', 'stickers', 'checklist', 'updatedAt'])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(noteId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /moods/{moodDate} {
+        allow get: if isVerifiedOwner(userId) && isValidDateKey(moodDate) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidDateKey(moodDate)
+          && isValidMoodEntry(incoming(), userId, moodDate)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidDateKey(moodDate)
+          && existing().ownerId == request.auth.uid
+          && isValidMoodEntry(incoming(), userId, moodDate)
+          && incoming().ownerId == existing().ownerId
+          && incoming().date == existing().date
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['mood', 'energy', 'factors', 'reflection', 'stickerId', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidDateKey(moodDate) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}
